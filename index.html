@@ -1,0 +1,670 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Analog Vibes picker</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fbfaf7,#121110);--panel:light-dark(#ffffff,#1c1a18);--ink:light-dark(#171512,#f3efe8);--mute:light-dark(#6b655c,#a39c91);--line:light-dark(#e6e1d8,#2f2b27);--red:#e1402b;--redink:light-dark(#b8301e,#ff7a63);--green:light-dark(#11695b,#4fc7b2);--deep:#1f1b17}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Archivo,Inter,sans-serif;line-height:1.05;margin:0}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:0;border-radius:999px;min-height:44px;padding:0 18px;font-weight:600}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+input,select,textarea{width:100%;font-size:16px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+label{display:block;font-size:14px;font-weight:600;margin:14px 0 6px}
+.hint{font-size:13px;color:var(--mute);margin:4px 0 0}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{background:var(--deep);color:#f3efe8}
+header .wrap{display:flex;flex-wrap:wrap;gap:12px;align-items:center;min-height:68px;padding-block:10px}
+header h1{font-size:22px;font-weight:800;margin-right:auto}
+header h1 span{color:var(--red)}
+.stat{font-size:14px;color:#cfc8bc}
+.stat b{color:#fff;font-size:16px}
+.ghost{background:transparent;color:inherit;border:1px solid #5a5249}
+.ghost:hover{border-color:#cfc8bc}
+</style>
+<header><div class="wrap">
+  <h1>Analog Vibes <span>●</span> picker</h1>
+  <span class="stat"><b id="sCount">0</b> records · <b id="sPosted">0</b> <span id="sPw">posted</span><span id="sNx"> · next post <b id="sNext">#1</b></span></span>
+  <span class="stat" id="sSheet" title="Google Sheet connection">Sheet: not connected</span>
+  <button class="ghost" id="syncBtn">Sync Discogs</button>
+  <button class="ghost" id="setBtn">Settings</button>
+</div></header>
+
+<style>
+.hero{background:var(--deep);color:#f3efe8;padding:28px 0 40px;overflow:clip}
+.hero .wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:40px;align-items:start}
+@media(max-width:860px){.hero .wrap{grid-template-columns:minmax(0,1fr)}}
+.deck{position:relative;max-width:500px;width:100%}
+.sleeve{position:relative;z-index:2;aspect-ratio:1;background:#2b2621;border-radius:6px;overflow:hidden;box-shadow:0 20px 50px #0008}
+.sleeve img{width:100%;height:100%;object-fit:cover;display:block}
+.sleeve .empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:30px;color:#a39c91;font-size:15px}
+.disc{position:absolute;z-index:1;top:3%;left:22%;width:94%;aspect-ratio:1;border-radius:50%;background:radial-gradient(circle,var(--red) 0 16%,#111 16.5% 17.5%,transparent 18%),repeating-radial-gradient(circle,#161412 0 2px,#22201d 2px 4px);transition:left .5s ease}
+.deck.on .disc{left:38%;animation:spin 1.8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(max-width:860px){.deck{max-width:340px}.deck.on .disc{left:30%}}
+.meta{margin-top:22px;max-width:520px}
+.meta h2{font-size:clamp(30px,4.4vw,46px);font-weight:800}
+.meta .artist{font-size:20px;font-weight:600;color:#f6b4a8;margin:0 0 6px}
+.meta .facts{color:#cfc8bc;font-size:15px;margin-top:10px}
+.tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.tag{font-size:13px;padding:3px 10px;border-radius:999px;background:#ffffff14;color:#e9e3d9}
+.picks{display:flex;flex-wrap:wrap;gap:10px;margin-top:20px}
+.big{background:var(--red);color:#fff;font-size:17px;padding:0 26px;min-height:52px}
+.big:hover{filter:brightness(1.08)}
+.pickopt{display:flex;align-items:center;gap:8px;font-size:14px;color:#cfc8bc;margin:0}
+.pickopt input{width:20px;height:20px;accent-color:var(--red)}
+.links{display:flex;flex-wrap:wrap;gap:14px;margin-top:14px;font-size:14px}
+.links a{color:#f6b4a8}
+.feat{margin:14px 0 0;font-weight:600;color:#7fe0cc}.feat:empty{display:none}
+body:not(.view) .feat{display:none}
+.view .hero .wrap{grid-template-columns:minmax(0,1fr)}
+.view .left{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:96px;align-items:center}
+.view .deck.on .disc{left:16%}
+.view .meta{margin-top:0}
+@media(max-width:760px){.view .left{grid-template-columns:minmax(0,1fr);gap:0}.view .meta{margin-top:22px}}
+</style>
+<section class="hero"><div class="wrap">
+  <div class="left">
+    <div class="deck" id="deck">
+      <div class="disc"></div>
+      <div class="sleeve" id="sleeve"><div class="empty" id="emptyMsg">Loading the collection…</div></div>
+    </div>
+    <div class="info">
+    <div class="meta" id="meta" hidden>
+      <p class="artist" id="mArtist"></p>
+      <h2 id="mTitle"></h2>
+      <div class="facts" id="mFacts"></div>
+      <div class="tags" id="mTags"></div>
+      <div class="links" id="mLinks"></div>
+      <p class="feat" id="mPosted"></p>
+    </div>
+    <div class="picks">
+      <button class="big" id="randBtn">Pick a random record</button>
+      <label class="pickopt"><input type="checkbox" id="optUnposted" checked> Only ones not posted yet</label>
+      <label class="pickopt"><input type="checkbox" id="optFiltered"> Only from my current search</label>
+    </div>
+    </div>
+  </div>
+
+<style>
+.cap{position:relative;z-index:3;background:var(--panel);color:var(--ink);border-radius:16px;padding:22px;box-shadow:0 10px 40px #0005}
+.cap h3{font-size:22px;font-weight:800}
+.row{display:grid;grid-template-columns:110px minmax(0,1fr);gap:12px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.chip{min-height:36px;padding:0 12px;font-size:14px;font-weight:500;background:light-dark(#f3efe8,#2a2622);border:1px solid var(--line)}
+.small{min-height:36px;padding:0 14px;font-size:14px;background:light-dark(#f3efe8,#2a2622);border:1px solid var(--line)}
+.lab{display:flex;justify-content:space-between;align-items:end;gap:10px;margin:14px 0 6px}
+.lab label{margin:0}
+.lab a{font-size:14px;color:var(--redink)}
+pre.preview{white-space:pre-wrap;font:15px/1.5 Inter,system-ui,sans-serif;background:light-dark(#f7f4ee,#141210);border:1px dashed var(--line);border-radius:10px;padding:14px;margin:16px 0 0;max-height:360px;overflow:auto}
+.actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:14px}
+.copy{background:var(--ink);color:var(--bg)}
+.switch{display:flex;align-items:center;gap:12px;background:transparent;padding:0 4px;color:var(--ink)}
+.switch .track{width:54px;height:30px;border-radius:999px;background:light-dark(#d8d2c8,#3a3530);position:relative;transition:background .2s}
+.switch .track::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:left .2s;box-shadow:0 1px 3px #0004}
+.switch[aria-checked=true] .track{background:var(--green)}
+.switch[aria-checked=true] .track::after{left:27px}
+.postedNote{font-size:14px;color:var(--green);font-weight:600}
+</style>
+  <div class="cap" id="cap">
+    <h3>Instagram caption</h3>
+    <div class="row">
+      <div><label for="fNum">Post #</label><input id="fNum" type="number" min="1" inputmode="numeric"></div>
+      <div><label for="fName">Artist - album</label><input id="fName" placeholder="Pick a record first"></div>
+    </div>
+    <div class="lab"><label for="fVibe">Vibe</label><button class="small" id="aiBtn" hidden>Suggest vibes</button></div>
+    <input id="fVibe" placeholder="Live…fragile, fearless, and absolutely incandescent.">
+    <div class="chips" id="vibeChips"></div>
+    <div class="lab"><label for="fLyric">Lyric</label><a id="lyrLink" href="https://genius.com" target="_blank" rel="noopener">Find lyrics on Genius</a></div>
+    <textarea id="fLyric" rows="3" placeholder="Paste a favourite line from one of the songs"></textarea>
+    <pre class="preview" id="preview" aria-label="Caption preview"></pre>
+    <div class="actions">
+      <button class="copy" id="copyBtn">Copy caption</button>
+      <button class="switch" id="postSw" role="switch" aria-checked="false"><span class="track"></span><span>Posted</span></button>
+      <span class="postedNote" id="postedNote"></span>
+    </div>
+  </div>
+</div></section>
+
+<style>
+.lib{padding:34px 0 60px}
+.lib h2{font-size:30px;font-weight:800}
+.filters{display:grid;grid-template-columns:minmax(0,2.2fr) repeat(3,minmax(0,1fr));gap:10px;margin:16px 0 18px}
+@media(max-width:760px){.filters{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.filters input{grid-column:1/-1}}
+.count{font-size:14px;color:var(--mute);margin:0 0 12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:18px}
+.tile{background:none;border:0;padding:0;border-radius:8px;text-align:left;font-weight:400;min-height:0;color:var(--ink);position:relative}
+.tile img,.tile .ph{width:100%;aspect-ratio:1;object-fit:cover;border-radius:6px;display:block;background:light-dark(#ebe6dd,#26221e)}
+.tile:hover img{filter:brightness(1.06)}
+.tile .t{font-weight:600;font-size:14px;line-height:1.3;margin-top:8px}
+.tile .a{font-size:13px;color:var(--mute);line-height:1.3}
+.tile .badge{position:absolute;top:8px;left:8px;background:var(--green);color:#fff;font-size:12px;font-weight:700;padding:3px 8px;border-radius:999px}
+.tile.sel img,.tile.sel .ph{outline:3px solid var(--red);outline-offset:2px}
+.more{display:block;margin:24px auto 0;background:var(--panel);border:1px solid var(--line)}
+</style>
+<section class="lib"><div class="wrap">
+  <h2>Your collection</h2>
+  <div class="filters">
+    <input id="q" type="search" placeholder="Search title, artist, genre, style, label, year…" aria-label="Search">
+    <select id="fGenre" aria-label="Genre"><option value="">All genres</option></select>
+    <select id="fStatus" aria-label="Status"><option value="">Posted or not</option><option value="no">Not posted</option><option value="yes">Posted</option></select>
+    <select id="fSort" aria-label="Sort"><option value="added">Recently added</option><option value="artist">Artist A–Z</option><option value="title">Title A–Z</option><option value="year">Year</option><option value="post">Post #</option></select>
+  </div>
+  <p class="count" id="count"></p>
+  <div class="grid" id="grid"></div>
+  <button class="more" id="moreBtn" hidden>Show more</button>
+</div></section>
+
+<style>
+dialog{border:0;border-radius:16px;padding:0;width:min(640px,94vw);background:var(--panel);color:var(--ink);box-shadow:0 30px 80px #0007}
+dialog::backdrop{background:#0009}
+.dlg{padding:24px;max-height:86vh;overflow:auto}
+.dlg h3{font-size:24px;font-weight:800}
+.dlg h4{font:700 16px Archivo,Inter,sans-serif;margin:26px 0 0;padding-top:18px;border-top:1px solid var(--line)}
+.dlg ol{padding-left:20px;font-size:14px;margin:8px 0}
+.dlg ol li{margin-bottom:4px}
+.dlg .foot{display:flex;gap:10px;justify-content:flex-end;margin-top:22px}
+.save{background:var(--red);color:#fff}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:12px;font-size:15px;max-width:90vw;box-shadow:0 10px 30px #0005;z-index:9;opacity:0;pointer-events:none;transition:opacity .2s}
+.toast.show{opacity:1}
+</style>
+<dialog id="setDlg"><form class="dlg" id="setForm" method="dialog">
+  <h3>Settings</h3>
+  <p class="hint">Blank fields use the values set in the CONFIG block at the top of this file, which is what friends see.</p>
+  <h4>Discogs</h4>
+  <label for="sUser">Discogs username</label>
+  <input id="sUser" autocomplete="off" placeholder="your-discogs-username">
+  <label for="sToken">Personal access token (optional)</label>
+  <input id="sToken" type="password" autocomplete="off" placeholder="Only needed if your collection is private">
+  <p class="hint">Make one at discogs.com → Settings → Developers → Generate new token. It's stored only in this browser.</p>
+
+  <h4>Post counter</h4>
+  <label for="sStart">Posts made before using this app</label>
+  <input id="sStart" type="number" min="0" inputmode="numeric" placeholder="e.g. 74">
+  <p class="hint">The next post number is one more than the higher of this and the highest number logged in your sheet.</p>
+
+  <h4>Google Sheet</h4>
+  <ol>
+    <li>Create a Google Sheet (or open your existing one).</li>
+    <li>Choose Extensions → Apps Script, delete what's there and paste the script (Copy script button below). Save.</li>
+    <li>Click Deploy → New deployment → gear icon → Web app. Set Execute as: Me, and Who has access: Anyone. Deploy and approve access.</li>
+    <li>Copy the Web app URL (ends in /exec) and paste it here.</li>
+  </ol>
+  <button type="button" class="small" id="copyGs">Copy script</button>
+  <label for="sUrl">Web app URL</label>
+  <input id="sUrl" autocomplete="off" placeholder="https://script.google.com/macros/s/…/exec">
+  <p class="hint">Posts are written to a tab named Posts. Rows you add there by hand with a Post # also count toward the counter.</p>
+
+  <h4>Caption</h4>
+  <label for="sTags">Hashtags</label>
+  <input id="sTags">
+  <label for="sKey">Anthropic API key for vibe suggestions (optional)</label>
+  <input id="sKey" type="password" autocomplete="off" placeholder="sk-ant-…">
+  <p class="hint">Adds a Suggest vibes button that drafts three vibe lines per record. Uses your own API account; the key stays in this browser.</p>
+
+  <h4>Owner mode</h4>
+  <label for="sEditKey">Edit key</label>
+  <input id="sEditKey" type="password" autocomplete="off">
+  <p class="hint">Matches EDIT_KEY in your Apps Script. Friends don't have it, so their view is read-only.</p>
+  <button type="button" class="small" id="lockBtn">Leave owner mode on this device</button>
+  <div class="foot"><button type="button" class="small" id="setCancel">Cancel</button><button class="save" id="setSave" value="save">Save</button></div>
+</form></dialog>
+
+<dialog id="ownDlg"><form class="dlg" id="ownForm">
+  <h3>Owner unlock</h3>
+  <p>Enter the edit key from your Apps Script to turn on captions and post logging on this device.</p>
+  <label for="ownKey">Edit key</label>
+  <input id="ownKey" type="password" autocomplete="off">
+  <div class="foot"><button type="button" class="small" id="ownCancel">Cancel</button><button class="save">Unlock</button></div>
+</form></dialog>
+
+<dialog id="unDlg"><div class="dlg">
+  <h3>Unmark as posted?</h3>
+  <p id="unMsg"></p>
+  <div class="foot"><button class="small" id="unNo">Keep it</button><button class="save" id="unYes">Remove from log</button></div>
+</div></dialog>
+
+<div class="toast" id="toast" role="status"></div>
+
+<script type="text/plain" id="gsCode">/**
+ * Analog Vibes Project: Google Sheet logger
+ * Paste this into Extensions > Apps Script in your Google Sheet,
+ * then Deploy > New deployment > Web app (Execute as: Me, Who has access: Anyone).
+ */
+// Change this to your own secret phrase. Only someone who knows it can add or remove posts.
+// Friends viewing the public page can read the log but cannot change it.
+const EDIT_KEY = 'change-me-to-something-secret';
+
+const SHEET_NAME = 'Posts';
+const HEADERS = ['Post #', 'Date posted', 'Artist', 'Album', 'Year', 'Genres', 'Styles',
+  'Label', 'Vibe', 'Lyric', 'Caption', 'Discogs release ID', 'Discogs URL'];
+
+function sheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(SHEET_NAME);
+  if (!sh) sh = ss.insertSheet(SHEET_NAME);
+  if (sh.getLastRow() === 0) {
+    sh.appendRow(HEADERS);
+    sh.setFrozenRows(1);
+    sh.getRange(1, 1, 1, HEADERS.length).setFontWeight('bold');
+  }
+  return sh;
+}
+
+function json_(o) {
+  return ContentService.createTextOutput(JSON.stringify(o))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function rows_() {
+  const sh = sheet_();
+  const n = sh.getLastRow() - 1;
+  if (n < 1) return [];
+  return sh.getRange(2, 1, n, HEADERS.length).getValues()
+    .filter(r => r[0] !== '' || r[11] !== '')
+    .map(r => ({
+      number: Number(r[0]) || null,
+      date: r[1] instanceof Date ? r[1].toISOString() : String(r[1] || ''),
+      artist: String(r[2] || ''),
+      title: String(r[3] || ''),
+      vibe: String(r[8] || ''),
+      lyric: String(r[9] || ''),
+      caption: String(r[10] || ''),
+      id: String(r[11] || '')
+    }));
+}
+
+function findRow_(sh, id) {
+  const n = sh.getLastRow() - 1;
+  if (n < 1 || !id) return -1;
+  const ids = sh.getRange(2, 12, n, 1).getValues();
+  for (let i = 0; i < ids.length; i++) if (String(ids[i][0]) === String(id)) return i + 2;
+  return -1;
+}
+
+function doGet() {
+  return json_({ ok: true, posts: rows_() });
+}
+
+function doPost(e) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const d = JSON.parse(e.postData.contents);
+    if (EDIT_KEY.indexOf('change-me') === 0) return json_({ ok: false, error: 'Set EDIT_KEY in the Apps Script first' });
+    if (d.key !== EDIT_KEY) return json_({ ok: false, error: 'Wrong edit key' });
+    if (d.action === 'check') return json_({ ok: true, posts: rows_() });
+    const sh = sheet_();
+    const r = findRow_(sh, d.id);
+    if (d.action === 'post') {
+      const row = [d.number, d.date ? new Date(d.date) : new Date(), d.artist, d.title, d.year || '',
+        d.genres || '', d.styles || '', d.label || '', d.vibe || '', d.lyric || '', d.caption || '',
+        String(d.id), d.url || ''];
+      if (r > 0) sh.getRange(r, 1, 1, row.length).setValues([row]);
+      else sh.appendRow(row);
+      sh.getRange(2, 12, Math.max(sh.getLastRow() - 1, 1), 1).setNumberFormat('@');
+    } else if (d.action === 'unpost') {
+      if (r > 0) sh.deleteRow(r);
+    }
+    return json_({ ok: true, posts: rows_() });
+  } catch (err) {
+    return json_({ ok: false, error: String(err) });
+  } finally {
+    lock.releaseLock();
+  }
+}
+</script>
+<script>
+{
+/* ===== Edit these before uploading to GitHub. Friends' copies use these values. ===== */
+const CONFIG = {
+  user: 'statsmonkey',        // your Discogs username (collection must be public in Discogs privacy settings)
+  url: 'https://script.google.com/macros/s/AKfycbzYFJkBw8ek9XBL_WUTEbHxXS0-FCbb20BoQMJB9ItfjhghjVCt7JxYdMklGILjgjFB/exec',         // your Google Apps Script web app URL ending in /exec
+  start: 0,        // posts made before using this app, e.g. 74
+  tags: '#AnalogVibes #NowSpinning #DitchTheAlgorithm #SupportIndependentRecordStores'
+};
+/* ==================================================================================== */
+const $ = id => document.getElementById(id);
+const KEY = 'avp.v1';
+const DEF_TAGS = '#AnalogVibes #NowSpinning #DitchTheAlgorithm #SupportIndependentRecordStores';
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+let S = {settings:{user:'',token:'',start:0,url:'',tags:'',key:'',editKey:''}, records:[], posts:{}, extraNums:[], drafts:{}, queue:[], cur:null, synced:null};
+try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s) S = {...S, ...s, settings:{...S.settings, ...s.settings}}; } catch (e) {}
+const C = k => S.settings[k] || CONFIG[k];
+const editor = () => !!S.settings.editKey;
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
+
+let toastT;
+function toast(msg, ms = 3500) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms); }
+
+/* ---------- Discogs ---------- */
+const clean = n => String(n || '').replace(/\s\(\d+\)$/, '').replace(/\*$/, '');
+function artistsOf(list) {
+  let out = '';
+  (list || []).forEach((a, i) => {
+    out += clean(a.anv || a.name);
+    if (i < list.length - 1) { const j = (a.join || '').trim(); out += !j || j === ',' ? ', ' : ' ' + j + ' '; }
+  });
+  return out;
+}
+function jsonp(url) {
+  return new Promise((res, rej) => {
+    const cb = 'dcb' + Math.random().toString(36).slice(2);
+    const s = document.createElement('script');
+    const done = () => { delete window[cb]; s.remove(); };
+    window[cb] = r => { done(); r && r.meta && r.meta.status >= 400 ? rej(new Error('Discogs error ' + r.meta.status)) : res(r.data); };
+    s.onerror = () => { done(); rej(new Error('Could not reach Discogs')); };
+    s.src = url + (url.includes('?') ? '&' : '?') + 'callback=' + cb;
+    document.body.appendChild(s);
+  });
+}
+async function getPage(url) {
+  for (let tries = 0; tries < 3; tries++) {
+    let r;
+    try { r = await fetch(url); }
+    catch (e) { return jsonp(url); }
+    if (r.status === 429) { toast('Discogs asked us to slow down, waiting a minute…', 8000); await new Promise(z => setTimeout(z, 61000)); continue; }
+    if (r.status === 401 || r.status === 403) throw new Error('This collection is private. Add a personal access token in Settings.');
+    if (r.status === 404) throw new Error('Discogs user not found. Check the username in Settings.');
+    if (!r.ok) throw new Error('Discogs error ' + r.status);
+    return r.json();
+  }
+  throw new Error('Discogs is rate limiting. Try again in a minute.');
+}
+async function syncDiscogs() {
+  const user = C('user'), token = editor() ? S.settings.token : '';
+  if (!user) { if (editor()) openSettings(); toast(editor() ? 'Add your Discogs username first.' : 'This page has no Discogs username set yet.'); return; }
+  const btn = $('syncBtn'); btn.disabled = true;
+  try {
+    const out = []; let page = 1, pages = 1;
+    do {
+      btn.textContent = `Syncing ${page}/${pages}…`;
+      const u = `https://api.discogs.com/users/${encodeURIComponent(user)}/collection/folders/0/releases?per_page=100&page=${page}&sort=added&sort_order=desc` + (token ? '&token=' + encodeURIComponent(token) : '');
+      const d = await getPage(u);
+      pages = d.pagination?.pages || 1;
+      for (const r of d.releases || []) {
+        const b = r.basic_information || {};
+        const img = b.cover_image && !/spacer\.gif/.test(b.cover_image) ? b.cover_image : '';
+        out.push({
+          id: String(r.id), artist: artistsOf(b.artists), title: b.title || '', year: b.year || '',
+          genres: b.genres || [], styles: b.styles || [],
+          label: (b.labels || []).map(l => clean(l.name)).filter((v, i, a) => a.indexOf(v) === i).join(', '),
+          format: (b.formats || []).map(f => [f.name, ...(f.descriptions || [])].join(' ')).join(', '),
+          cover: img, thumb: b.thumb || img, added: r.date_added || ''
+        });
+      }
+      page++;
+      if (page <= pages && !token) await new Promise(z => setTimeout(z, 1200));
+    } while (page <= pages);
+    const seen = new Set(); S.records = out.filter(r => !seen.has(r.id) && seen.add(r.id));
+    const before = new Set((JSON.parse(localStorage.getItem(KEY) || '{}').records || []).map(r => r.id));
+    const fresh = before.size ? S.records.filter(r => !before.has(r.id)).length : 0;
+    S.synced = new Date().toISOString(); save();
+    buildGenres(); renderAll();
+    toast(`Synced ${S.records.length} records` + (fresh ? `, ${fresh} new` : '') + '.');
+  } catch (e) { toast(e.message, 6000); }
+  btn.disabled = false; btn.textContent = 'Sync Discogs';
+}
+
+/* ---------- Google Sheet ---------- */
+async function sheetCall(body) {
+  const url = C('url'); if (!url) return null;
+  if (body) body = {...body, key:S.settings.editKey};
+  const r = body
+    ? await fetch(url, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body:JSON.stringify(body)})
+    : await fetch(url);
+  const d = await r.json();
+  if (!d.ok) throw new Error(d.error || 'Sheet error');
+  return d;
+}
+function takeSheet(d) {
+  if (!d || !Array.isArray(d.posts)) return;
+  const posts = {}, extra = [];
+  for (const p of d.posts) {
+    if (p.id) posts[p.id] = {number:p.number, date:p.date, vibe:p.vibe, lyric:p.lyric, caption:p.caption};
+    else if (p.number) extra.push(p.number);
+  }
+  for (const q of S.queue) { if (q.action === 'post') posts[q.id] = {number:q.number, date:q.date, vibe:q.vibe, lyric:q.lyric, caption:q.caption}; else delete posts[q.id]; }
+  S.posts = posts; S.extraNums = extra; save();
+}
+function sheetStatus(txt) { $('sSheet').textContent = 'Sheet: ' + txt; }
+async function flush() {
+  if (!C('url')) { sheetStatus('not connected'); return; }
+  sheetStatus('syncing…');
+  try {
+    let d;
+    while (S.queue.length) { d = await sheetCall(S.queue[0]); S.queue.shift(); save(); }
+    d = await sheetCall(null);
+    takeSheet(d); sheetStatus('connected ✓'); renderAll();
+  } catch (e) {
+    sheetStatus(S.queue.length ? `${S.queue.length} change(s) waiting` : 'error');
+    toast('Could not reach your Google Sheet. Changes are saved here and will retry. ' + e.message, 6000);
+  }
+}
+
+/* ---------- Counter + caption ---------- */
+const nextNum = () => Math.max(Number(C('start')) || 0, ...Object.values(S.posts).map(p => Number(p.number) || 0), ...S.extraNums.map(Number)) + 1;
+const curRec = () => S.records.find(r => r.id === S.cur);
+function caption() {
+  const n = $('fNum').value, name = $('fName').value.trim(), vibe = $('fVibe').value.trim(), lyr = $('fLyric').value.trim();
+  const parts = [`Analog Vibes Project:${n ? ' ' + n : ''}`];
+  if (name) parts.push(name);
+  if (vibe) parts.push(vibe);
+  if (lyr) parts.push(/^["“]/.test(lyr) ? lyr : `“${lyr}”`);
+  parts.push(C('tags') || DEF_TAGS);
+  return parts.join('\n\n');
+}
+function updatePreview() {
+  $('preview').textContent = caption();
+  const r = curRec(); if (!r || S.posts[r.id]) return;
+  S.drafts[r.id] = {vibe:$('fVibe').value, lyric:$('fLyric').value, name:$('fName').value}; save();
+}
+
+/* ---------- Selection ---------- */
+function select(id, spin) {
+  const r = S.records.find(x => x.id === id); if (!r) return;
+  S.cur = id; save();
+  const p = S.posts[id], d = S.drafts[id] || {};
+  $('sleeve').innerHTML = r.cover ? `<img src="${esc(r.cover)}" alt="${esc(r.artist + ' – ' + r.title)} cover" referrerpolicy="no-referrer">` : `<div class="empty">No artwork on Discogs</div>`;
+  $('meta').hidden = false;
+  $('mArtist').textContent = r.artist; $('mTitle').textContent = r.title;
+  $('mFacts').textContent = [r.year || null, r.label, r.format].filter(Boolean).join(' · ');
+  $('mTags').innerHTML = [...r.genres, ...r.styles].map(g => `<span class="tag">${esc(g)}</span>`).join('');
+  $('mLinks').innerHTML = `<a href="https://www.discogs.com/release/${esc(r.id)}" target="_blank" rel="noopener">View on Discogs</a>` + (r.cover ? `<a href="${esc(r.cover)}" target="_blank" rel="noopener">Open full-size artwork</a>` : '');
+  $('fNum').value = p ? p.number : nextNum();
+  $('fName').value = d.name || `${r.artist} - ${r.title}`;
+  $('fVibe').value = p ? p.vibe : (d.vibe || '');
+  $('fLyric').value = p ? p.lyric : (d.lyric || '');
+  $('vibeChips').innerHTML = '';
+  $('lyrLink').href = 'https://genius.com/search?q=' + encodeURIComponent(r.artist + ' ' + r.title);
+  setSwitch(!!p);
+  const deck = $('deck'); deck.classList.remove('on'); if (spin) void deck.offsetWidth; deck.classList.add('on');
+  updatePreview(); renderGrid(false);
+}
+function setSwitch(on) {
+  $('postSw').setAttribute('aria-checked', on);
+  const p = S.cur && S.posts[S.cur];
+  $('mPosted').textContent = on && p ? `Featured as Analog Vibes Project #${p.number}` : '';
+  $('postedNote').textContent = on && p ? `Logged as post #${p.number}` + (p.date ? ' on ' + new Date(p.date).toLocaleDateString() : '') : '';
+}
+function randomPick() {
+  if (!S.records.length) { toast('Sync your Discogs collection first.'); return; }
+  let pool = $('optFiltered').checked ? filtered() : S.records;
+  if ($('optUnposted').checked) pool = pool.filter(r => !S.posts[r.id]);
+  if (pool.length > 1) pool = pool.filter(r => r.id !== S.cur);
+  if (!pool.length) { toast('Nothing left to pick with those options.'); return; }
+  select(pool[Math.floor(Math.random() * pool.length)].id, true);
+  if (innerWidth < 860) $('deck').scrollIntoView({behavior:'smooth', block:'start'});
+}
+
+/* ---------- Posting ---------- */
+async function togglePost() {
+  const r = curRec(); if (!r) { toast('Pick a record first.'); return; }
+  if (!editor()) return;
+  if (S.posts[r.id]) { $('unMsg').textContent = `${r.artist} – ${r.title} is logged as post #${S.posts[r.id].number}. This removes it from your log and Google Sheet.`; $('unDlg').showModal(); return; }
+  const num = Number($('fNum').value) || nextNum();
+  const used = Object.entries(S.posts).find(([id, p]) => Number(p.number) === num && id !== r.id);
+  if (used) { const o = S.records.find(x => x.id === used[0]); toast(`Post #${num} is already ${o ? o.artist + ' – ' + o.title : 'used'}. Change the number first.`, 5000); return; }
+  $('fNum').value = num;
+  const p = {number:num, date:new Date().toISOString(), vibe:$('fVibe').value.trim(), lyric:$('fLyric').value.trim(), caption:caption()};
+  S.posts[r.id] = p; delete S.drafts[r.id];
+  S.queue.push({action:'post', id:r.id, ...p, artist:r.artist, title:r.title, year:r.year, genres:r.genres.join(', '), styles:r.styles.join(', '), label:r.label, url:'https://www.discogs.com/release/' + r.id});
+  save(); setSwitch(true); renderAll(); toast(`Logged as post #${num}.`);
+  flush();
+}
+async function unpost() {
+  const r = curRec(); $('unDlg').close(); if (!r) return;
+  const p = S.posts[r.id]; delete S.posts[r.id];
+  S.drafts[r.id] = {vibe:p.vibe, lyric:p.lyric};
+  S.queue.push({action:'unpost', id:r.id});
+  save(); setSwitch(false); $('fNum').value = nextNum(); updatePreview(); renderAll(); toast('Removed from your log.');
+  flush();
+}
+
+/* ---------- AI vibes ---------- */
+async function suggestVibes() {
+  const r = curRec(); if (!r) { toast('Pick a record first.'); return; }
+  const b = $('aiBtn'); b.disabled = true; b.textContent = 'Thinking…';
+  try {
+    const prompt = `Write three alternative "vibe" lines for an Instagram post about the vinyl record "${r.title}" by ${r.artist}${r.year ? ' (' + r.year + ')' : ''}. Genres: ${[...r.genres, ...r.styles].join(', ') || 'unknown'}. Each line is a short evocative phrase of three to six words capturing how the album feels, in the spirit of this example: "Live…fragile, fearless, and absolutely incandescent." Do not quote lyrics. Reply with exactly three lines and nothing else: no numbering, no quotation marks.`;
+    const res = await fetch('https://api.anthropic.com/v1/messages', {method:'POST', headers:{'content-type':'application/json','x-api-key':S.settings.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'}, body:JSON.stringify({model:'claude-sonnet-5-5', max_tokens:200, messages:[{role:'user', content:prompt}]})});
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.error?.message || 'API error ' + res.status);
+    const lines = (d.content || []).map(c => c.text || '').join('\n').split('\n').map(s => s.replace(/^[\s\-\d.*"“]+|["”]+$/g, '').trim()).filter(Boolean).slice(0, 3);
+    $('vibeChips').innerHTML = lines.map(l => `<button type="button" class="chip">${esc(l)}</button>`).join('');
+  } catch (e) { toast('Vibe suggestions failed: ' + e.message, 6000); }
+  b.disabled = false; b.textContent = 'Suggest vibes';
+}
+
+/* ---------- Library ---------- */
+let shown = 120;
+function buildGenres() {
+  const g = [...new Set(S.records.flatMap(r => r.genres))].sort();
+  const cur = $('fGenre').value;
+  $('fGenre').innerHTML = '<option value="">All genres</option>' + g.map(x => `<option>${esc(x)}</option>`).join('');
+  $('fGenre').value = g.includes(cur) ? cur : '';
+}
+function filtered() {
+  const terms = $('q').value.toLowerCase().split(/\s+/).filter(Boolean);
+  const g = $('fGenre').value, st = $('fStatus').value;
+  let list = S.records.filter(r => {
+    if (g && !r.genres.includes(g)) return false;
+    if (st === 'yes' && !S.posts[r.id]) return false;
+    if (st === 'no' && S.posts[r.id]) return false;
+    if (!terms.length) return true;
+    const hay = [r.artist, r.title, r.year, r.label, r.format, ...r.genres, ...r.styles].join(' ').toLowerCase();
+    return terms.every(t => hay.includes(t));
+  });
+  const so = $('fSort').value, cmp = (a, b) => String(a).localeCompare(String(b), undefined, {sensitivity:'base'});
+  if (so === 'artist') list.sort((a, b) => cmp(a.artist.replace(/^the /i, ''), b.artist.replace(/^the /i, '')) || cmp(a.title, b.title));
+  else if (so === 'title') list.sort((a, b) => cmp(a.title, b.title));
+  else if (so === 'year') list.sort((a, b) => (Number(a.year) || 9999) - (Number(b.year) || 9999));
+  else if (so === 'post') list.sort((a, b) => (S.posts[b.id]?.number || 0) - (S.posts[a.id]?.number || 0));
+  return list;
+}
+function renderGrid(reset) {
+  if (reset) shown = 120;
+  const list = filtered();
+  $('count').textContent = S.records.length ? `${list.length} of ${S.records.length} records` + (S.synced ? ` · synced ${new Date(S.synced).toLocaleString()}` : '') : (C('user') ? 'No records yet. Press Sync Discogs.' : 'No Discogs username set yet.');
+  $('grid').innerHTML = list.slice(0, shown).map(r => {
+    const p = S.posts[r.id];
+    return `<button class="tile${r.id === S.cur ? ' sel' : ''}" data-id="${esc(r.id)}">${p ? `<span class="badge">#${esc(p.number)}</span>` : ''}${r.thumb ? `<img loading="lazy" src="${esc(r.thumb)}" alt="" referrerpolicy="no-referrer">` : '<div class="ph"></div>'}<div class="t">${esc(r.title)}</div><div class="a">${esc(r.artist)}${r.year ? ' · ' + esc(r.year) : ''}</div></button>`;
+  }).join('');
+  $('moreBtn').hidden = list.length <= shown;
+}
+function renderStats() {
+  $('sCount').textContent = S.records.length;
+  $('sPosted').textContent = Object.keys(S.posts).length;
+  $('sNext').textContent = '#' + nextNum();
+  $('aiBtn').hidden = !S.settings.key;
+  applyMode();
+}
+function renderAll() { renderStats(); renderGrid(false); if (S.cur && !S.posts[S.cur] && document.activeElement !== $('fNum')) { $('fNum').value = nextNum(); updatePreview(); } }
+
+/* ---------- Settings ---------- */
+function openSettings() {
+  const s = S.settings;
+  $('sUser').value = s.user; $('sToken').value = s.token; $('sStart').value = s.start || ''; $('sUrl').value = s.url; $('sTags').value = s.tags; $('sKey').value = s.key; $('sEditKey').value = s.editKey;
+  $('sUser').placeholder = CONFIG.user || 'your-discogs-username'; $('sUrl').placeholder = CONFIG.url || 'https://script.google.com/macros/s/…/exec'; $('sStart').placeholder = CONFIG.start ? String(CONFIG.start) : 'e.g. 74'; $('sTags').placeholder = CONFIG.tags;
+  $('setDlg').showModal();
+}
+$('setForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const old = S.settings;
+  S.settings = {user:$('sUser').value.trim(), token:$('sToken').value.trim(), start:Number($('sStart').value) || 0, url:$('sUrl').value.trim(), tags:$('sTags').value.trim(), key:$('sKey').value.trim(), editKey:$('sEditKey').value.trim()};
+  save(); $('setDlg').close(); renderAll(); updatePreview();
+  if (S.settings.url !== old.url) flush();
+  if (C('user') && (S.settings.user !== old.user || !S.records.length)) syncDiscogs();
+});
+
+function applyMode() {
+  const ed = editor();
+  document.body.classList.toggle('view', !ed);
+  $('cap').hidden = !ed;
+  $('sSheet').hidden = !ed;
+  $('sNx').hidden = !ed; $('sPw').textContent = ed ? 'posted' : 'featured';
+  $('setBtn').textContent = ed ? 'Settings' : 'Owner';
+  $('optUnposted').parentElement.lastChild.textContent = ed ? ' Only ones not posted yet' : ' Only ones not featured yet';
+}
+$('ownForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const k = $('ownKey').value.trim(); if (!k) return;
+  if (!C('url')) { toast('No Google Sheet URL is set in CONFIG yet.'); return; }
+  try {
+    const r = await fetch(C('url'), {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body:JSON.stringify({action:'check', key:k})});
+    const d = await r.json();
+    if (!d.ok) throw new Error(d.error || 'Wrong edit key');
+    S.settings.editKey = k; save(); $('ownDlg').close(); takeSheet(d); renderAll(); if (S.cur) select(S.cur, false);
+    toast('Owner mode on. Captions and post logging are unlocked on this device.');
+  } catch (err) { toast(err.message, 5000); }
+});
+
+/* ---------- Events ---------- */
+$('setBtn').onclick = () => editor() ? openSettings() : ($('ownKey').value = '', $('ownDlg').showModal());
+$('ownCancel').onclick = () => $('ownDlg').close();
+$('lockBtn').onclick = () => { S.settings.editKey = ''; save(); $('setDlg').close(); renderAll(); toast('Owner mode is off on this device.'); };
+$('setCancel').onclick = () => $('setDlg').close();
+$('syncBtn').onclick = syncDiscogs;
+$('randBtn').onclick = randomPick;
+$('postSw').onclick = togglePost;
+$('unYes').onclick = unpost;
+$('unNo').onclick = () => $('unDlg').close();
+$('aiBtn').onclick = suggestVibes;
+$('vibeChips').addEventListener('click', e => { const c = e.target.closest('.chip'); if (c) { $('fVibe').value = c.textContent; updatePreview(); } });
+['fNum', 'fName', 'fVibe', 'fLyric'].forEach(id => $(id).addEventListener('input', updatePreview));
+$('copyBtn').onclick = async () => {
+  try { await navigator.clipboard.writeText(caption()); toast('Caption copied.'); }
+  catch (e) { const r = document.createRange(); r.selectNodeContents($('preview')); getSelection().removeAllRanges(); getSelection().addRange(r); toast('Press Ctrl/Cmd+C to copy the selected caption.'); }
+};
+$('copyGs').onclick = async () => {
+  try { await navigator.clipboard.writeText($('gsCode').textContent.trim()); toast('Script copied. Paste it into Apps Script.'); }
+  catch (e) { toast('Copy failed. Use the Code.gs file instead.'); }
+};
+$('grid').addEventListener('click', e => { const t = e.target.closest('.tile'); if (t) { select(t.dataset.id, true); $('deck').scrollIntoView({behavior:'smooth', block:'start'}); } });
+let qT; $('q').addEventListener('input', () => { clearTimeout(qT); qT = setTimeout(() => renderGrid(true), 120); });
+['fGenre', 'fStatus', 'fSort'].forEach(id => $(id).addEventListener('change', () => renderGrid(true)));
+$('moreBtn').onclick = () => { shown += 120; renderGrid(false); };
+$('sleeve').addEventListener('error', e => { if (e.target.tagName === 'IMG') e.target.replaceWith(Object.assign(document.createElement('div'), {className:'empty', textContent:'Artwork could not load'})); }, true);
+
+/* ---------- Boot ---------- */
+buildGenres(); renderAll(); updatePreview();
+if (S.cur && curRec()) select(S.cur, false);
+if (editor() && !C('user')) setTimeout(openSettings, 300);
+flush();
+if (C('user') && (!S.records.length || Date.now() - new Date(S.synced || 0) > 12 * 3600e3)) syncDiscogs();
+}
+</script>
+</body>
+</html>
