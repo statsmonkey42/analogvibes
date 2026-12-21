@@ -15,6 +15,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer;border:0;border-radius:999px;min-height:44px;padding:0 18px;font-weight:600}
 :focus-visible{outline:3px solid var(--red);outline-offset:2px}
 input,select,textarea{width:100%;font-size:16px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+input.secret{-webkit-text-security:disc;text-security:disc}
 label{display:block;font-size:14px;font-weight:600;margin:14px 0 6px}
 .hint{font-size:13px;color:var(--mute);margin:4px 0 0}
 .wrap{max-width:1240px;margin:0 auto;padding:0 20px}
@@ -123,9 +124,10 @@ pre.preview{white-space:pre-wrap;font:15px/1.5 Inter,system-ui,sans-serif;backgr
       <div><label for="fNum">Post #</label><input id="fNum" type="number" min="1" inputmode="numeric"></div>
       <div><label for="fName">Artist - album</label><input id="fName" placeholder="Pick a record first"></div>
     </div>
-    <div class="lab"><label for="fVibe">Vibe</label><button class="small" id="aiBtn" hidden>Suggest vibes</button></div>
+    <div class="lab"><label for="fVibe">Vibe</label><button class="small" id="aiBtn" hidden>More vibes</button></div>
     <input id="fVibe" placeholder="Live…fragile, fearless, and absolutely incandescent.">
     <div class="chips" id="vibeChips"></div>
+    <p class="hint" id="vibeHint">Suggested automatically. Edit it freely, or tap another idea.</p>
     <div class="lab"><label for="fLyric">Lyric</label><a id="lyrLink" href="https://genius.com" target="_blank" rel="noopener">Find lyrics on Genius</a></div>
     <textarea id="fLyric" rows="3" placeholder="Paste a favourite line from one of the songs"></textarea>
     <pre class="preview" id="preview" aria-label="Caption preview"></pre>
@@ -186,7 +188,7 @@ dialog::backdrop{background:#0009}
   <label for="sUser">Discogs username</label>
   <input id="sUser" autocomplete="off" placeholder="your-discogs-username">
   <label for="sToken">Personal access token (optional)</label>
-  <input id="sToken" type="password" autocomplete="off" placeholder="Only needed if your collection is private">
+  <input id="sToken" type="text" class="secret" autocomplete="off" spellcheck="false" autocapitalize="off" data-lpignore="true" data-1p-ignore placeholder="Only needed if your collection is private">
   <p class="hint">Make one at discogs.com → Settings → Developers → Generate new token. It's stored only in this browser.</p>
 
   <h4>Post counter</h4>
@@ -210,12 +212,12 @@ dialog::backdrop{background:#0009}
   <label for="sTags">Hashtags</label>
   <input id="sTags">
   <label for="sKey">Anthropic API key for vibe suggestions (optional)</label>
-  <input id="sKey" type="password" autocomplete="off" placeholder="sk-ant-…">
-  <p class="hint">Adds a Suggest vibes button that drafts three vibe lines per record. Uses your own API account; the key stays in this browser.</p>
+  <input id="sKey" type="text" class="secret" autocomplete="off" spellcheck="false" autocapitalize="off" data-lpignore="true" data-1p-ignore placeholder="sk-ant-…">
+  <p class="hint">Fills in a suggested vibe line whenever you pick a record, with two alternatives to tap and a More vibes button. Uses your own API account; the key stays in this browser.</p>
 
   <h4>Owner mode</h4>
   <label for="sEditKey">Edit key</label>
-  <input id="sEditKey" type="password" autocomplete="off">
+  <input id="sEditKey" type="text" class="secret" autocomplete="off" spellcheck="false" autocapitalize="off" data-lpignore="true" data-1p-ignore>
   <p class="hint">Matches EDIT_KEY in your Apps Script. Friends don't have it, so their view is read-only.</p>
   <button type="button" class="small" id="lockBtn">Leave owner mode on this device</button>
   <div class="foot"><button type="button" class="small" id="setCancel">Cancel</button><button class="save" id="setSave" value="save">Save</button></div>
@@ -225,7 +227,7 @@ dialog::backdrop{background:#0009}
   <h3>Owner unlock</h3>
   <p>Enter the edit key from your Apps Script to turn on captions and post logging on this device.</p>
   <label for="ownKey">Edit key</label>
-  <input id="ownKey" type="password" autocomplete="off">
+  <input id="ownKey" type="text" class="secret" autocomplete="off" spellcheck="false" autocapitalize="off" data-lpignore="true" data-1p-ignore>
   <div class="foot"><button type="button" class="small" id="ownCancel">Cancel</button><button class="save">Unlock</button></div>
 </form></dialog>
 
@@ -329,8 +331,8 @@ function doPost(e) {
 {
 /* ===== Edit these before uploading to GitHub. Friends' copies use these values. ===== */
 const CONFIG = {
-  user: 'statsmonkey',        // your Discogs username (collection must be public in Discogs privacy settings)
-  url: 'https://script.google.com/macros/s/AKfycbzYFJkBw8ek9XBL_WUTEbHxXS0-FCbb20BoQMJB9ItfjhghjVCt7JxYdMklGILjgjFB/exec',         // your Google Apps Script web app URL ending in /exec
+  user: '',        // your Discogs username (collection must be public in Discogs privacy settings)
+  url: '',         // your Google Apps Script web app URL ending in /exec
   start: 0,        // posts made before using this app, e.g. 74
   tags: '#AnalogVibes #NowSpinning #DitchTheAlgorithm #SupportIndependentRecordStores'
 };
@@ -376,15 +378,20 @@ async function getPage(url) {
     try { r = await fetch(url); }
     catch (e) { return jsonp(url); }
     if (r.status === 429) { toast('Discogs asked us to slow down, waiting a minute…', 8000); await new Promise(z => setTimeout(z, 61000)); continue; }
-    if (r.status === 401 || r.status === 403) throw new Error('This collection is private. Add a personal access token in Settings.');
+    if (r.status === 401 || r.status === 403) {
+      let msg = ''; try { msg = (await r.json()).message || ''; } catch (e) {}
+      const err = new Error(/token/i.test(msg) ? 'Discogs rejected the personal access token in Settings: ' + msg
+        : 'Discogs says this collection isn\u2019t public' + (msg ? ' (' + msg + ')' : '') + '. Check Discogs → Settings → Privacy, or add a personal access token in Settings.');
+      err.status = r.status; throw err;
+    }
     if (r.status === 404) throw new Error('Discogs user not found. Check the username in Settings.');
     if (!r.ok) throw new Error('Discogs error ' + r.status);
     return r.json();
   }
   throw new Error('Discogs is rate limiting. Try again in a minute.');
 }
-async function syncDiscogs() {
-  const user = C('user'), token = editor() ? S.settings.token : '';
+async function syncDiscogs(noToken) {
+  const user = C('user'), token = editor() && noToken !== true ? S.settings.token.replace(/\s+/g, '') : '';
   if (!user) { if (editor()) openSettings(); toast(editor() ? 'Add your Discogs username first.' : 'This page has no Discogs username set yet.'); return; }
   const btn = $('syncBtn'); btn.disabled = true;
   try {
@@ -414,7 +421,14 @@ async function syncDiscogs() {
     S.synced = new Date().toISOString(); save();
     buildGenres(); renderAll();
     toast(`Synced ${S.records.length} records` + (fresh ? `, ${fresh} new` : '') + '.');
-  } catch (e) { toast(e.message, 6000); }
+  } catch (e) {
+    if (token && e.status) {
+      btn.disabled = false; btn.textContent = 'Sync Discogs';
+      toast('The Discogs token in Settings was refused, so syncing without it. You can clear that field in Settings.', 8000);
+      return syncDiscogs(true);
+    }
+    toast(e.message, 9000);
+  }
   btn.disabled = false; btn.textContent = 'Sync Discogs';
 }
 
@@ -488,6 +502,7 @@ function select(id, spin) {
   $('fVibe').value = p ? p.vibe : (d.vibe || '');
   $('fLyric').value = p ? p.lyric : (d.lyric || '');
   $('vibeChips').innerHTML = '';
+  if (!p && editor() && S.settings.key) suggestVibes(true);
   $('lyrLink').href = 'https://genius.com/search?q=' + encodeURIComponent(r.artist + ' ' + r.title);
   setSwitch(!!p);
   const deck = $('deck'); deck.classList.remove('on'); if (spin) void deck.offsetWidth; deck.classList.add('on');
@@ -534,18 +549,38 @@ async function unpost() {
 }
 
 /* ---------- AI vibes ---------- */
-async function suggestVibes() {
+function showChips(lines) {
+  $('vibeChips').innerHTML = lines.map(l => `<button type="button" class="chip">${esc(l)}</button>`).join('');
+}
+// auto = true when called on selecting a record: fills the Vibe box only if it is still empty
+async function suggestVibes(auto) {
   const r = curRec(); if (!r) { toast('Pick a record first.'); return; }
+  if (!S.settings.key || !editor()) return;
+  S.vibeCache = S.vibeCache || {};
+  if (auto === true && S.vibeCache[r.id]) {
+    showChips(S.vibeCache[r.id]);
+    if (!$('fVibe').value.trim()) { $('fVibe').value = S.vibeCache[r.id][0]; updatePreview(); }
+    return;
+  }
   const b = $('aiBtn'); b.disabled = true; b.textContent = 'Thinking…';
+  const vibeBox = $('fVibe'); if (!vibeBox.value.trim()) vibeBox.placeholder = 'Writing a vibe for this record…';
   try {
     const prompt = `Write three alternative "vibe" lines for an Instagram post about the vinyl record "${r.title}" by ${r.artist}${r.year ? ' (' + r.year + ')' : ''}. Genres: ${[...r.genres, ...r.styles].join(', ') || 'unknown'}. Each line is a short evocative phrase of three to six words capturing how the album feels, in the spirit of this example: "Live…fragile, fearless, and absolutely incandescent." Do not quote lyrics. Reply with exactly three lines and nothing else: no numbering, no quotation marks.`;
     const res = await fetch('https://api.anthropic.com/v1/messages', {method:'POST', headers:{'content-type':'application/json','x-api-key':S.settings.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'}, body:JSON.stringify({model:'claude-sonnet-5-5', max_tokens:200, messages:[{role:'user', content:prompt}]})});
     const d = await res.json();
     if (!res.ok) throw new Error(d.error?.message || 'API error ' + res.status);
     const lines = (d.content || []).map(c => c.text || '').join('\n').split('\n').map(s => s.replace(/^[\s\-\d.*"“]+|["”]+$/g, '').trim()).filter(Boolean).slice(0, 3);
-    $('vibeChips').innerHTML = lines.map(l => `<button type="button" class="chip">${esc(l)}</button>`).join('');
+    if (lines.length) {
+      S.vibeCache[r.id] = lines; save();
+      if (S.cur === r.id) {
+        showChips(lines);
+        // never overwrite something you've typed; a manual "More vibes" click with an empty box also fills it
+        if (!vibeBox.value.trim() && !S.posts[r.id]) { vibeBox.value = lines[0]; updatePreview(); }
+      }
+    }
   } catch (e) { toast('Vibe suggestions failed: ' + e.message, 6000); }
-  b.disabled = false; b.textContent = 'Suggest vibes';
+  vibeBox.placeholder = 'Live…fragile, fearless, and absolutely incandescent.';
+  b.disabled = false; b.textContent = 'More vibes';
 }
 
 /* ---------- Library ---------- */
@@ -589,6 +624,7 @@ function renderStats() {
   $('sPosted').textContent = Object.keys(S.posts).length;
   $('sNext').textContent = '#' + nextNum();
   $('aiBtn').hidden = !S.settings.key;
+  $('vibeHint').hidden = !S.settings.key;
   applyMode();
 }
 function renderAll() { renderStats(); renderGrid(false); if (S.cur && !S.posts[S.cur] && document.activeElement !== $('fNum')) { $('fNum').value = nextNum(); updatePreview(); } }
@@ -636,12 +672,12 @@ $('setBtn').onclick = () => editor() ? openSettings() : ($('ownKey').value = '',
 $('ownCancel').onclick = () => $('ownDlg').close();
 $('lockBtn').onclick = () => { S.settings.editKey = ''; save(); $('setDlg').close(); renderAll(); toast('Owner mode is off on this device.'); };
 $('setCancel').onclick = () => $('setDlg').close();
-$('syncBtn').onclick = syncDiscogs;
+$('syncBtn').onclick = () => syncDiscogs();
 $('randBtn').onclick = randomPick;
 $('postSw').onclick = togglePost;
 $('unYes').onclick = unpost;
 $('unNo').onclick = () => $('unDlg').close();
-$('aiBtn').onclick = suggestVibes;
+$('aiBtn').onclick = () => suggestVibes(false);
 $('vibeChips').addEventListener('click', e => { const c = e.target.closest('.chip'); if (c) { $('fVibe').value = c.textContent; updatePreview(); } });
 ['fNum', 'fName', 'fVibe', 'fLyric'].forEach(id => $(id).addEventListener('input', updatePreview));
 $('copyBtn').onclick = async () => {
