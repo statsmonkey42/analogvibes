@@ -188,9 +188,9 @@ dialog::backdrop{background:#0009}
   <h4>Discogs</h4>
   <label for="sUser">Discogs username</label>
   <input id="sUser" autocomplete="off" placeholder="your-discogs-username">
-  <label for="sToken">Personal access token (optional)</label>
+  <label for="sToken">Personal access token (backup only)</label>
   <input id="sToken" type="text" class="secret" autocomplete="off" spellcheck="false" autocapitalize="off" data-lpignore="true" data-1p-ignore placeholder="Only needed if your collection is private">
-  <p class="hint">Make one at discogs.com → Settings → Developers → Generate new token. It's stored only in this browser.</p>
+  <p class="hint">Your token belongs in the Google Sheet script (Script properties → DISCOGS_TOKEN), which shares your collection with friends. This field is only used if the sheet can't be reached, and is stored only in this browser.</p>
 
   <h4>Post counter</h4>
   <label for="sStart">Posts made before using this app</label>
@@ -241,18 +241,34 @@ dialog::backdrop{background:#0009}
 <div class="toast" id="toast" role="status"></div>
 
 <script type="text/plain" id="gsCode">/**
- * Analog Vibes Project: Google Sheet logger
- * Paste this into Extensions > Apps Script in your Google Sheet,
- * then Deploy > New deployment > Web app (Execute as: Me, Who has access: Anyone).
+ * Analog Vibes Project: Google Sheet logger + Discogs collection cache
+ *
+ * Setup:
+ *  1. Paste this into Extensions > Apps Script in your Google Sheet.
+ *  2. Change EDIT_KEY below to your own secret phrase.
+ *  3. Project Settings (gear icon) > Script properties > Add script property:
+ *       Property: DISCOGS_TOKEN   Value: your Discogs personal access token
+ *  4. Deploy > Manage deployments > edit > Version: New version > Deploy
+ *     (or, the first time: Deploy > New deployment > Web app,
+ *      Execute as: Me, Who has access: Anyone).
  */
-// Change this to your own secret phrase. Only someone who knows it can add or remove posts.
-// Friends viewing the public page can read the log but cannot change it.
+
+// Change this to your own secret phrase. Only someone who knows it can change anything.
+// Friends viewing the public page can read the collection and post log but cannot change them.
 const EDIT_KEY = 'change-me-to-something-secret';
+
+const DISCOGS_USER = 'statsmonkey';
 
 const SHEET_NAME = 'Posts';
 const HEADERS = ['Post #', 'Date posted', 'Artist', 'Album', 'Year', 'Genres', 'Styles',
   'Label', 'Vibe', 'Lyric', 'Caption', 'Discogs release ID', 'Discogs URL'];
 
+const COLL_NAME = 'Collection';
+const COLL_HEADERS = ['Discogs release ID', 'Artist', 'Album', 'Year', 'Genres', 'Styles',
+  'Label', 'Format', 'Cover image', 'Thumbnail', 'Date added'];
+const SEP = ' | '; // genres like "Folk, World, & Country" contain commas
+
+/* ---------- Posts log ---------- */
 function sheet_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let sh = ss.getSheetByName(SHEET_NAME);
@@ -296,18 +312,126 @@ function findRow_(sh, id) {
   return -1;
 }
 
-function doGet() {
+/* ---------- Discogs collection ---------- */
+function clean_(n) { return String(n || '').replace(/\s\(\d+\)$/, '').replace(/\*$/, ''); }
+
+function artists_(list) {
+  list = list || [];
+  let out = '';
+  list.forEach((a, i) => {
+    out += clean_(a.anv || a.name);
+    if (i < list.length - 1) {
+      const j = String(a.join || '').trim();
+      out += !j || j === ',' ? ', ' : ' ' + j + ' ';
+    }
+  });
+  return out;
+}
+
+function fetchCollection_() {
+  const token = PropertiesService.getScriptProperties().getProperty('DISCOGS_TOKEN') || '';
+  const headers = { 'User-Agent': 'AnalogVibesPicker/1.0' };
+  if (token) headers.Authorization = 'Discogs token=' + token.trim();
+  const out = [];
+  let page = 1, pages = 1;
+  do {
+    const url = 'https://api.discogs.com/users/' + encodeURIComponent(DISCOGS_USER) +
+      '/collection/folders/0/releases?per_page=100&sort=added&sort_order=desc&page=' + page;
+    let res = UrlFetchApp.fetch(url, { headers: headers, muteHttpExceptions: true });
+    if (res.getResponseCode() === 429) { Utilities.sleep(61000); res = UrlFetchApp.fetch(url, { headers: headers, muteHttpExceptions: true }); }
+    const code = res.getResponseCode();
+    let body = {};
+    try { body = JSON.parse(res.getContentText()); } catch (e) {}
+    if (code !== 200) {
+      throw new Error('Discogs said ' + code + (body.message ? ': ' + body.message : '') +
+        (token ? '' : ' (no DISCOGS_TOKEN script property is set)'));
+    }
+    pages = (body.pagination && body.pagination.pages) || 1;
+    (body.releases || []).forEach(r => {
+      const b = r.basic_information || {};
+      const img = b.cover_image && !/spacer\.gif/.test(b.cover_image) ? b.cover_image : '';
+      const labels = (b.labels || []).map(l => clean_(l.name)).filter((v, i, a) => a.indexOf(v) === i);
+      out.push([String(r.id), artists_(b.artists), b.title || '', b.year || '',
+        (b.genres || []).join(SEP), (b.styles || []).join(SEP), labels.join(', '),
+        (b.formats || []).map(f => [f.name].concat(f.descriptions || []).join(' ')).join(', '),
+        img, b.thumb || img, r.date_added || '']);
+    });
+    page++;
+    if (page <= pages) Utilities.sleep(token ? 1100 : 2600);
+  } while (page <= pages);
+
+  // one row per release
+  const seen = {};
+  return out.filter(r => !seen[r[0]] && (seen[r[0]] = true));
+}
+
+function collSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(COLL_NAME);
+  if (!sh) sh = ss.insertSheet(COLL_NAME);
+  return sh;
+}
+
+function saveCollection_(rows) {
+  const sh = collSheet_();
+  sh.clearContents();
+  sh.getRange(1, 1, 1, COLL_HEADERS.length).setValues([COLL_HEADERS]).setFontWeight('bold');
+  sh.setFrozenRows(1);
+  if (rows.length) {
+    sh.getRange(2, 1, rows.length, 1).setNumberFormat('@');
+    sh.getRange(2, 1, rows.length, COLL_HEADERS.length).setValues(rows);
+  }
+  PropertiesService.getScriptProperties().setProperty('LAST_SYNC', new Date().toISOString());
+}
+
+function readCollection_() {
+  const sh = collSheet_();
+  const n = sh.getLastRow() - 1;
+  if (n < 1) return [];
+  const split = s => String(s || '') ? String(s).split(SEP) : [];
+  return sh.getRange(2, 1, n, COLL_HEADERS.length).getValues()
+    .filter(r => r[0] !== '')
+    .map(r => ({
+      id: String(r[0]), artist: String(r[1]), title: String(r[2]), year: r[3] || '',
+      genres: split(r[4]), styles: split(r[5]), label: String(r[6] || ''), format: String(r[7] || ''),
+      cover: String(r[8] || ''), thumb: String(r[9] || r[8] || ''),
+      added: r[10] instanceof Date ? r[10].toISOString() : String(r[10] || '')
+    }));
+}
+
+function collectionReply_(extra) {
+  return Object.assign({
+    ok: true, posts: rows_(), records: readCollection_(),
+    synced: PropertiesService.getScriptProperties().getProperty('LAST_SYNC') || ''
+  }, extra || {});
+}
+
+/** Run this once from the editor (select it, press Run) to test the Discogs fetch. */
+function testRefresh() {
+  const rows = fetchCollection_();
+  saveCollection_(rows);
+  Logger.log('Saved ' + rows.length + ' records to the Collection tab.');
+}
+
+/* ---------- Web app ---------- */
+function doGet(e) {
+  if (e && e.parameter && e.parameter.collection) return json_(collectionReply_());
   return json_({ ok: true, posts: rows_() });
 }
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
-  lock.waitLock(15000);
+  lock.waitLock(30000);
   try {
     const d = JSON.parse(e.postData.contents);
     if (EDIT_KEY.indexOf('change-me') === 0) return json_({ ok: false, error: 'Set EDIT_KEY in the Apps Script first' });
     if (d.key !== EDIT_KEY) return json_({ ok: false, error: 'Wrong edit key' });
     if (d.action === 'check') return json_({ ok: true, posts: rows_() });
+    if (d.action === 'refresh') {
+      const rows = fetchCollection_();
+      saveCollection_(rows);
+      return json_(collectionReply_());
+    }
     const sh = sheet_();
     const r = findRow_(sh, d.id);
     if (d.action === 'post') {
@@ -322,7 +446,7 @@ function doPost(e) {
     }
     return json_({ ok: true, posts: rows_() });
   } catch (err) {
-    return json_({ ok: false, error: String(err) });
+    return json_({ ok: false, error: String(err && err.message || err) });
   } finally {
     lock.releaseLock();
   }
@@ -391,7 +515,7 @@ async function getPage(url) {
   }
   throw new Error('Discogs is rate limiting. Try again in a minute.');
 }
-async function syncDiscogs(noToken) {
+async function directSync(noToken) {
   const user = C('user'), token = editor() && noToken !== true ? S.settings.token.replace(/\s+/g, '') : '';
   if (!user) { if (editor()) openSettings(); toast(editor() ? 'Add your Discogs username first.' : 'This page has no Discogs username set yet.'); return; }
   const btn = $('syncBtn'); btn.disabled = true;
@@ -416,30 +540,64 @@ async function syncDiscogs(noToken) {
       page++;
       if (page <= pages && !token) await new Promise(z => setTimeout(z, 1200));
     } while (page <= pages);
-    const seen = new Set(); S.records = out.filter(r => !seen.has(r.id) && seen.add(r.id));
-    const before = new Set((JSON.parse(localStorage.getItem(KEY) || '{}').records || []).map(r => r.id));
-    const fresh = before.size ? S.records.filter(r => !before.has(r.id)).length : 0;
-    S.synced = new Date().toISOString(); save();
-    buildGenres(); renderAll();
-    toast(`Synced ${S.records.length} records` + (fresh ? `, ${fresh} new` : '') + '.');
+    applyRecords(out, new Date().toISOString(), false, editor() ? ' (straight from Discogs; friends won\u2019t see this until the sheet syncs)' : '');
   } catch (e) {
     if (token && e.status) {
-      btn.disabled = false; btn.textContent = 'Sync Discogs';
+      btn.disabled = false; btn.textContent = syncLabel();
       toast('The Discogs token in Settings was refused, so syncing without it. You can clear that field in Settings.', 8000);
-      return syncDiscogs(true);
+      return directSync(true);
     }
     toast(e.message, 9000);
   }
-  btn.disabled = false; btn.textContent = 'Sync Discogs';
+  btn.disabled = false; btn.textContent = syncLabel();
+}
+
+const syncLabel = () => editor() ? 'Sync Discogs' : 'Refresh';
+function applyRecords(list, syncedAt, quiet, note) {
+  const before = new Set(S.records.map(r => r.id));
+  const seen = new Set(); S.records = list.filter(r => r && r.id && !seen.has(r.id) && seen.add(r.id));
+  const fresh = before.size ? S.records.filter(r => !before.has(r.id)).length : 0;
+  S.synced = syncedAt || new Date().toISOString(); save();
+  buildGenres(); renderAll();
+  if (!S.cur && S.records.length) $('emptyMsg').textContent = 'Press Pick a random record, or choose one from your collection below.';
+  if (!quiet) toast(`Synced ${S.records.length} records` + (fresh ? `, ${fresh} new` : '') + '.' + (note || ''), note ? 7000 : 3500);
+}
+// Collection comes from your Google Sheet (the script fetches Discogs with your token).
+// Falls back to asking Discogs directly if the sheet isn't set up or is an older script.
+async function syncDiscogs() {
+  const btn = $('syncBtn');
+  if (C('url')) {
+    btn.disabled = true; btn.textContent = editor() ? 'Syncing…' : 'Loading…';
+    try {
+      const d = editor() ? await sheetCall({action:'refresh'}) : await sheetCall(null, 'collection=1');
+      if (Array.isArray(d.records) && (d.records.length || editor())) {
+        takeSheet(d); applyRecords(d.records, d.synced);
+        btn.disabled = false; btn.textContent = syncLabel(); return;
+      }
+      if (editor()) toast('Your Google Sheet script is an older version, so syncing straight from Discogs. Update the script so friends see your collection.', 8000);
+    } catch (e) {
+      if (editor()) toast('Sheet sync failed: ' + e.message + ' Trying Discogs directly…', 9000);
+    }
+    btn.disabled = false; btn.textContent = syncLabel();
+  }
+  return directSync();
+}
+// Quietly load the saved collection from the sheet when the page opens.
+async function loadShared() {
+  try {
+    const d = await sheetCall(null, 'collection=1');
+    if (Array.isArray(d.records) && d.records.length) { takeSheet(d); applyRecords(d.records, d.synced, true); renderGrid(false); return true; }
+  } catch (e) {}
+  return false;
 }
 
 /* ---------- Google Sheet ---------- */
-async function sheetCall(body) {
+async function sheetCall(body, query) {
   const url = C('url'); if (!url) return null;
   if (body) body = {...body, key:S.settings.editKey};
   const r = body
     ? await fetch(url, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body:JSON.stringify(body)})
-    : await fetch(url);
+    : await fetch(query ? url + (url.includes('?') ? '&' : '?') + query : url);
   const d = await r.json();
   if (!d.ok) throw new Error(d.error || 'Sheet error');
   return d;
@@ -672,6 +830,7 @@ function applyMode() {
   $('sSheet').hidden = !ed;
   $('sNx').hidden = !ed; $('sPw').textContent = ed ? 'posted' : 'featured';
   $('setBtn').textContent = ed ? 'Settings' : 'Owner';
+  if (!$('syncBtn').disabled) $('syncBtn').textContent = syncLabel();
   $('optUnposted').parentElement.lastChild.textContent = ed ? ' Only ones not posted yet' : ' Only ones not featured yet';
 }
 $('ownForm').addEventListener('submit', async e => {
@@ -719,7 +878,11 @@ buildGenres(); renderAll(); updatePreview();
 if (S.cur && curRec()) select(S.cur, false);
 if (editor() && !C('user')) setTimeout(openSettings, 300);
 flush();
-if (C('user') && (!S.records.length || Date.now() - new Date(S.synced || 0) > 12 * 3600e3)) syncDiscogs();
+(async () => {
+  const got = C('url') ? await loadShared() : false;
+  if (!got && C('user') && (!S.records.length || Date.now() - new Date(S.synced || 0) > 12 * 3600e3)) directSync();
+  if (!S.records.length) $('emptyMsg').textContent = editor() ? 'Press Sync Discogs to load your collection.' : 'The collection hasn\u2019t been shared yet.';
+})();
 }
 </script>
 </body>
