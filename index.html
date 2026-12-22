@@ -18,6 +18,7 @@ input,select,textarea{width:100%;font-size:16px;background:var(--panel);border:1
 input.secret{-webkit-text-security:disc;text-security:disc}
 label{display:block;font-size:14px;font-weight:600;margin:14px 0 6px}
 .hint{font-size:13px;color:var(--mute);margin:4px 0 0}
+.hint.err{color:var(--redink);font-weight:600}
 .wrap{max-width:1240px;margin:0 auto;padding:0 20px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
@@ -125,9 +126,9 @@ pre.preview{white-space:pre-wrap;font:15px/1.5 Inter,system-ui,sans-serif;backgr
       <div><label for="fName">Artist - album</label><input id="fName" placeholder="Pick a record first"></div>
     </div>
     <div class="lab"><label for="fVibe">Vibe</label><button class="small" id="aiBtn" hidden>More vibes</button></div>
-    <input id="fVibe" placeholder="Live…fragile, fearless, and absolutely incandescent.">
+    <input id="fVibe" placeholder="Type a vibe line">
     <div class="chips" id="vibeChips"></div>
-    <p class="hint" id="vibeHint">Suggested automatically. Edit it freely, or tap another idea.</p>
+    <p class="hint" id="vibeHint" aria-live="polite"></p>
     <div class="lab"><label for="fLyric">Lyric</label><a id="lyrLink" href="https://genius.com" target="_blank" rel="noopener">Find lyrics on Genius</a></div>
     <textarea id="fLyric" rows="3" placeholder="Paste a favourite line from one of the songs"></textarea>
     <pre class="preview" id="preview" aria-label="Caption preview"></pre>
@@ -502,7 +503,8 @@ function select(id, spin) {
   $('fVibe').value = p ? p.vibe : (d.vibe || '');
   $('fLyric').value = p ? p.lyric : (d.lyric || '');
   $('vibeChips').innerHTML = '';
-  if (!p && editor() && S.settings.key) suggestVibes(true);
+  vibeMsg('');
+  if (!p && editor()) suggestVibes(true);
   $('lyrLink').href = 'https://genius.com/search?q=' + encodeURIComponent(r.artist + ' ' + r.title);
   setSwitch(!!p);
   const deck = $('deck'); deck.classList.remove('on'); if (spin) void deck.offsetWidth; deck.classList.add('on');
@@ -552,34 +554,53 @@ async function unpost() {
 function showChips(lines) {
   $('vibeChips').innerHTML = lines.map(l => `<button type="button" class="chip">${esc(l)}</button>`).join('');
 }
+function vibeMsg(t, err) { const h = $('vibeHint'); h.textContent = t || ''; h.classList.toggle('err', !!err); }
+function apiError(status, d) {
+  const m = d?.error?.message || '', type = d?.error?.type || '';
+  if (status === 401) return 'Your Anthropic API key wasn\u2019t accepted. Check it in Settings (it starts with sk-ant-).';
+  if (/credit balance/i.test(m)) return 'Your Anthropic account has no credits. Add some in the Claude Console under Billing.';
+  if (status === 429 || type === 'rate_limit_error') return 'Too many requests just now. Wait a moment and press More vibes.';
+  if (status === 529 || type === 'overloaded_error') return 'The service is busy. Press More vibes to try again.';
+  return 'Vibe suggestions failed: ' + (m || 'error ' + status);
+}
 // auto = true when called on selecting a record: fills the Vibe box only if it is still empty
 async function suggestVibes(auto) {
   const r = curRec(); if (!r) { toast('Pick a record first.'); return; }
-  if (!S.settings.key || !editor()) return;
+  if (!editor()) return;
+  if (!S.settings.key) { vibeMsg('Add an Anthropic API key in Settings to get vibe suggestions.'); return; }
   S.vibeCache = S.vibeCache || {};
-  if (auto === true && S.vibeCache[r.id]) {
-    showChips(S.vibeCache[r.id]);
-    if (!$('fVibe').value.trim()) { $('fVibe').value = S.vibeCache[r.id][0]; updatePreview(); }
+  const box = $('fVibe'), old = S.vibeCache[r.id] || [];
+  // the box counts as "yours" only if you've typed something that isn't one of the suggestions
+  const untouched = !box.value.trim() || old.includes(box.value.trim());
+  if (auto === true && old.length) {
+    showChips(old);
+    if (!box.value.trim()) { box.value = old[0]; updatePreview(); }
+    vibeMsg('Suggested. Edit it, tap another idea, or press More vibes.');
     return;
   }
   const b = $('aiBtn'); b.disabled = true; b.textContent = 'Thinking…';
-  const vibeBox = $('fVibe'); if (!vibeBox.value.trim()) vibeBox.placeholder = 'Writing a vibe for this record…';
+  vibeMsg('Writing vibe ideas for this record…');
   try {
-    const prompt = `Write three alternative "vibe" lines for an Instagram post about the vinyl record "${r.title}" by ${r.artist}${r.year ? ' (' + r.year + ')' : ''}. Genres: ${[...r.genres, ...r.styles].join(', ') || 'unknown'}. Each line is a short evocative phrase of three to six words capturing how the album feels, in the spirit of this example: "Live…fragile, fearless, and absolutely incandescent." Do not quote lyrics. Reply with exactly three lines and nothing else: no numbering, no quotation marks.`;
-    const res = await fetch('https://api.anthropic.com/v1/messages', {method:'POST', headers:{'content-type':'application/json','x-api-key':S.settings.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'}, body:JSON.stringify({model:'claude-sonnet-5-5', max_tokens:200, messages:[{role:'user', content:prompt}]})});
-    const d = await res.json();
-    if (!res.ok) throw new Error(d.error?.message || 'API error ' + res.status);
-    const lines = (d.content || []).map(c => c.text || '').join('\n').split('\n').map(s => s.replace(/^[\s\-\d.*"“]+|["”]+$/g, '').trim()).filter(Boolean).slice(0, 3);
-    if (lines.length) {
-      S.vibeCache[r.id] = lines; save();
-      if (S.cur === r.id) {
-        showChips(lines);
-        // never overwrite something you've typed; a manual "More vibes" click with an empty box also fills it
-        if (!vibeBox.value.trim() && !S.posts[r.id]) { vibeBox.value = lines[0]; updatePreview(); }
-      }
+    const avoid = old.length ? ` Make them clearly different from these earlier ideas: ${old.join(' / ')}.` : '';
+    const prompt = `Write three alternative "vibe" lines for an Instagram post about the vinyl record "${r.title}" by ${r.artist}${r.year ? ' (' + r.year + ')' : ''}. Genres: ${[...r.genres, ...r.styles].join(', ') || 'unknown'}. Each line is a short evocative phrase of three to six words capturing how this specific album feels, in the spirit of this example: "Live…fragile, fearless, and absolutely incandescent." Avoid generic music clichés.${avoid} Do not quote lyrics. Reply with exactly three lines and nothing else: no numbering, no quotation marks.`;
+    let res, d;
+    for (const model of ['claude-sonnet-5-5', 'claude-haiku-5-5']) {
+      res = await fetch('https://api.anthropic.com/v1/messages', {method:'POST', headers:{'content-type':'application/json','x-api-key':S.settings.key.trim(),'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'}, body:JSON.stringify({model, max_tokens:200, temperature:1, messages:[{role:'user', content:prompt}]})});
+      d = await res.json().catch(() => ({}));
+      if (res.ok || d?.error?.type !== 'not_found_error') break;
     }
-  } catch (e) { toast('Vibe suggestions failed: ' + e.message, 6000); }
-  vibeBox.placeholder = 'Live…fragile, fearless, and absolutely incandescent.';
+    if (!res.ok) throw new Error(apiError(res.status, d));
+    const lines = (d.content || []).filter(c => c.type === 'text').map(c => c.text).join('\n').split('\n').map(s => s.replace(/^[\s\-\d.*"“]+|["”]+$/g, '').trim()).filter(Boolean).slice(0, 3);
+    if (!lines.length) throw new Error('No ideas came back. Press More vibes to try again.');
+    S.vibeCache[r.id] = lines; save();
+    if (S.cur === r.id && !S.posts[r.id]) {
+      showChips(lines);
+      if (untouched) { box.value = lines[0]; updatePreview(); vibeMsg('New vibe added. Edit it, tap another idea, or press More vibes.'); }
+      else vibeMsg('Kept the line you typed. Tap an idea below to use it instead.');
+    } else if (S.cur === r.id) { showChips(lines); vibeMsg('Tap an idea to use it.'); }
+  } catch (e) {
+    vibeMsg(e instanceof TypeError ? 'Couldn\u2019t reach the Anthropic API. Check your internet connection.' : e.message, true);
+  }
   b.disabled = false; b.textContent = 'More vibes';
 }
 
@@ -623,8 +644,7 @@ function renderStats() {
   $('sCount').textContent = S.records.length;
   $('sPosted').textContent = Object.keys(S.posts).length;
   $('sNext').textContent = '#' + nextNum();
-  $('aiBtn').hidden = !S.settings.key;
-  $('vibeHint').hidden = !S.settings.key;
+  $('aiBtn').hidden = !editor();
   applyMode();
 }
 function renderAll() { renderStats(); renderGrid(false); if (S.cur && !S.posts[S.cur] && document.activeElement !== $('fNum')) { $('fNum').value = nextNum(); updatePreview(); } }
@@ -678,7 +698,7 @@ $('postSw').onclick = togglePost;
 $('unYes').onclick = unpost;
 $('unNo').onclick = () => $('unDlg').close();
 $('aiBtn').onclick = () => suggestVibes(false);
-$('vibeChips').addEventListener('click', e => { const c = e.target.closest('.chip'); if (c) { $('fVibe').value = c.textContent; updatePreview(); } });
+$('vibeChips').addEventListener('click', e => { const c = e.target.closest('.chip'); if (c) { $('fVibe').value = c.textContent; updatePreview(); vibeMsg('Using that one. You can still edit it.'); } });
 ['fNum', 'fName', 'fVibe', 'fLyric'].forEach(id => $(id).addEventListener('input', updatePreview));
 $('copyBtn').onclick = async () => {
   try { await navigator.clipboard.writeText(caption()); toast('Caption copied.'); }
