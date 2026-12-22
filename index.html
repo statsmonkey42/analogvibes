@@ -247,7 +247,8 @@ dialog::backdrop{background:#0009}
  *  1. Paste this into Extensions > Apps Script in your Google Sheet.
  *  2. Change EDIT_KEY below to your own secret phrase.
  *  3. Project Settings (gear icon) > Script properties > Add script property:
- *       Property: DISCOGS_TOKEN   Value: your Discogs personal access token
+ *       Property: DISCOGS_TOKEN       Value: your Discogs personal access token
+ *       Property: ANTHROPIC_API_KEY   Value: your Anthropic API key (for vibe suggestions)
  *  4. Deploy > Manage deployments > edit > Version: New version > Deploy
  *     (or, the first time: Deploy > New deployment > Web app,
  *      Execute as: Me, Who has access: Anyone).
@@ -353,7 +354,7 @@ function fetchCollection_() {
       const labels = (b.labels || []).map(l => clean_(l.name)).filter((v, i, a) => a.indexOf(v) === i);
       out.push([String(r.id), artists_(b.artists), b.title || '', b.year || '',
         (b.genres || []).join(SEP), (b.styles || []).join(SEP), labels.join(', '),
-        (b.formats || []).map(f => [f.name].concat(f.descriptions || []).join(' ')).join(', '),
+        (b.formats || []).map(f => [f.name, f.text].concat(f.descriptions || []).filter(Boolean).join(' ')).join(', '),
         img, b.thumb || img, r.date_added || '']);
     });
     page++;
@@ -406,6 +407,51 @@ function collectionReply_(extra) {
   }, extra || {});
 }
 
+/* ---------- Vibe suggestions ---------- */
+function vibePrompt_(d) {
+  const list = a => (a || []).join(', ') || 'unknown';
+  let p = 'You write the vibe line for "Analog Vibes Project", an Instagram series about vinyl records.\n' +
+    'Album: "' + d.title + '" by ' + d.artist + '\n' +
+    'Year: ' + (d.year || 'unknown') + '\nGenres: ' + list(d.genres) + '\nStyles: ' + list(d.styles) + '\n' +
+    'Label: ' + (d.label || 'unknown') + '\nThis pressing: ' + (d.format || 'unknown') + '\n\n' +
+    'Write three different vibe lines. Each is about four words (three to five) that capture how this album feels to listen to. ' +
+    'Draw on what you know about this artist and this specific album, plus the genre. If the pressing details are notable ' +
+    '(a live recording, a reissue, a mono or coloured pressing, a famous label), you may nod to them. ' +
+    'Style example: "Live…fragile, fearless, and absolutely incandescent." End each line with a period. ' +
+    'No hashtags, emoji, quotation marks, numbering or song lyrics. Reply with exactly three lines and nothing else.';
+  if (d.avoid && d.avoid.length) p += '\nMake them clearly different from these earlier ideas: ' + d.avoid.join(' / ');
+  return p;
+}
+
+function vibes_(d) {
+  const key = PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY');
+  if (!key) throw new Error('NO_KEY');
+  const models = ['claude-sonnet-5-5', 'claude-haiku-5-5'];
+  let last = '';
+  for (let i = 0; i < models.length; i++) {
+    const res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
+      method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+      headers: { 'x-api-key': key.trim(), 'anthropic-version': '2023-06-01' },
+      payload: JSON.stringify({ model: models[i], max_tokens: 200,
+        messages: [{ role: 'user', content: vibePrompt_(d) }] })
+    });
+    let body = {};
+    try { body = JSON.parse(res.getContentText()); } catch (e) {}
+    if (res.getResponseCode() === 200) {
+      return (body.content || []).filter(c => c.type === 'text').map(c => c.text).join('\n');
+    }
+    last = 'Anthropic said ' + res.getResponseCode() + ': ' + ((body.error && body.error.message) || res.getContentText().slice(0, 200));
+    if (!(body.error && body.error.type === 'not_found_error')) break;
+  }
+  throw new Error(last);
+}
+
+/** Run this once from the editor (select it, press Run) to test vibe suggestions. */
+function testVibes() {
+  Logger.log(vibes_({ artist: 'Jeff Buckley', title: "Live At L'Olympia", year: 2001, genres: ['Rock'],
+    styles: ['Alternative Rock'], label: 'Columbia', format: 'Vinyl LP Album Reissue' }));
+}
+
 /** Run this once from the editor (select it, press Run) to test the Discogs fetch. */
 function testRefresh() {
   const rows = fetchCollection_();
@@ -427,6 +473,7 @@ function doPost(e) {
     if (EDIT_KEY.indexOf('change-me') === 0) return json_({ ok: false, error: 'Set EDIT_KEY in the Apps Script first' });
     if (d.key !== EDIT_KEY) return json_({ ok: false, error: 'Wrong edit key' });
     if (d.action === 'check') return json_({ ok: true, posts: rows_() });
+    if (d.action === 'vibes') return json_({ ok: true, text: vibes_(d) });
     if (d.action === 'refresh') {
       const rows = fetchCollection_();
       saveCollection_(rows);
@@ -533,7 +580,7 @@ async function directSync(noToken) {
           id: String(r.id), artist: artistsOf(b.artists), title: b.title || '', year: b.year || '',
           genres: b.genres || [], styles: b.styles || [],
           label: (b.labels || []).map(l => clean(l.name)).filter((v, i, a) => a.indexOf(v) === i).join(', '),
-          format: (b.formats || []).map(f => [f.name, ...(f.descriptions || [])].join(' ')).join(', '),
+          format: (b.formats || []).map(f => [f.name, f.text, ...(f.descriptions || [])].filter(Boolean).join(' ')).join(', '),
           cover: img, thumb: b.thumb || img, added: r.date_added || ''
         });
       }
@@ -577,8 +624,10 @@ async function syncDiscogs() {
       if (editor()) toast('Your Google Sheet script is an older version, so syncing straight from Discogs. Update the script so friends see your collection.', 8000);
     } catch (e) {
       if (editor()) toast('Sheet sync failed: ' + e.message + ' Trying Discogs directly…', 9000);
+      else { shareProblem('error'); btn.disabled = false; btn.textContent = syncLabel(); return; }
     }
     btn.disabled = false; btn.textContent = syncLabel();
+    if (!editor()) { shareProblem(await loadShared() === 'ok' ? 'ok' : 'empty'); return; }
   }
   return directSync();
 }
@@ -586,9 +635,22 @@ async function syncDiscogs() {
 async function loadShared() {
   try {
     const d = await sheetCall(null, 'collection=1');
-    if (Array.isArray(d.records) && d.records.length) { takeSheet(d); applyRecords(d.records, d.synced, true); renderGrid(false); return true; }
-  } catch (e) {}
-  return false;
+    if (!Array.isArray(d.records)) return 'old';
+    if (!d.records.length) return 'empty';
+    takeSheet(d); applyRecords(d.records, d.synced, true); renderGrid(false); return 'ok';
+  } catch (e) { return 'error'; }
+}
+const SHARE_MSG = {
+  old: 'Your Google Sheet is still running the older script, so it isn\u2019t sharing the collection yet. Update the script and deploy a new version.',
+  empty: 'Your Google Sheet hasn\u2019t saved the collection yet. Run testRefresh in Apps Script, or press Sync Discogs in owner mode.',
+  error: 'Couldn\u2019t reach the Google Sheet just now. Try Refresh in a moment.'
+};
+function shareProblem(why) {
+  if (why === 'ok') return;
+  const owner = {old:SHARE_MSG.old, empty:SHARE_MSG.empty, error:SHARE_MSG.error}[why];
+  const friend = {old:'The collection isn\u2019t shared yet.', empty:'The collection isn\u2019t shared yet.', error:SHARE_MSG.error}[why];
+  if (!S.records.length) { $('emptyMsg').textContent = editor() ? owner : friend; $('count').textContent = editor() ? owner : friend; }
+  if (editor()) toast(owner, 9000);
 }
 
 /* ---------- Google Sheet ---------- */
@@ -721,11 +783,34 @@ function apiError(status, d) {
   if (status === 529 || type === 'overloaded_error') return 'The service is busy. Press More vibes to try again.';
   return 'Vibe suggestions failed: ' + (m || 'error ' + status);
 }
+function vibePrompt(d) {
+  const list = a => (a || []).join(', ') || 'unknown';
+  let p = `You write the vibe line for "Analog Vibes Project", an Instagram series about vinyl records.
+Album: "${d.title}" by ${d.artist}
+Year: ${d.year || 'unknown'}
+Genres: ${list(d.genres)}
+Styles: ${list(d.styles)}
+Label: ${d.label || 'unknown'}
+This pressing: ${d.format || 'unknown'}
+
+Write three different vibe lines. Each is about four words (three to five) that capture how this album feels to listen to. Draw on what you know about this artist and this specific album, plus the genre. If the pressing details are notable (a live recording, a reissue, a mono or coloured pressing, a famous label), you may nod to them. Style example: "Live…fragile, fearless, and absolutely incandescent." End each line with a period. No hashtags, emoji, quotation marks, numbering or song lyrics. Reply with exactly three lines and nothing else.`;
+  if (d.avoid && d.avoid.length) p += '\nMake them clearly different from these earlier ideas: ' + d.avoid.join(' / ');
+  return p;
+}
+async function browserVibes(info) {
+  let res, d;
+  for (const model of ['claude-sonnet-5-5', 'claude-haiku-5-5']) {
+    res = await fetch('https://api.anthropic.com/v1/messages', {method:'POST', headers:{'content-type':'application/json','x-api-key':S.settings.key.trim(),'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'}, body:JSON.stringify({model, max_tokens:200, messages:[{role:'user', content:vibePrompt(info)}]})});
+    d = await res.json().catch(() => ({}));
+    if (res.ok || d?.error?.type !== 'not_found_error') break;
+  }
+  if (!res.ok) throw new Error(apiError(res.status, d));
+  return (d.content || []).filter(c => c.type === 'text').map(c => c.text).join('\n');
+}
 // auto = true when called on selecting a record: fills the Vibe box only if it is still empty
 async function suggestVibes(auto) {
   const r = curRec(); if (!r) { toast('Pick a record first.'); return; }
   if (!editor()) return;
-  if (!S.settings.key) { vibeMsg('Add an Anthropic API key in Settings to get vibe suggestions.'); return; }
   S.vibeCache = S.vibeCache || {};
   const box = $('fVibe'), old = S.vibeCache[r.id] || [];
   // the box counts as "yours" only if you've typed something that isn't one of the suggestions
@@ -739,15 +824,23 @@ async function suggestVibes(auto) {
   const b = $('aiBtn'); b.disabled = true; b.textContent = 'Thinking…';
   vibeMsg('Writing vibe ideas for this record…');
   try {
-    const avoid = old.length ? ` Make them clearly different from these earlier ideas: ${old.join(' / ')}.` : '';
-    const prompt = `Write three alternative "vibe" lines for an Instagram post about the vinyl record "${r.title}" by ${r.artist}${r.year ? ' (' + r.year + ')' : ''}. Genres: ${[...r.genres, ...r.styles].join(', ') || 'unknown'}. Each line is a short evocative phrase of three to six words capturing how this specific album feels, in the spirit of this example: "Live…fragile, fearless, and absolutely incandescent." Avoid generic music clichés.${avoid} Do not quote lyrics. Reply with exactly three lines and nothing else: no numbering, no quotation marks.`;
-    let res, d;
-    for (const model of ['claude-sonnet-5-5', 'claude-haiku-5-5']) {
-      res = await fetch('https://api.anthropic.com/v1/messages', {method:'POST', headers:{'content-type':'application/json','x-api-key':S.settings.key.trim(),'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'}, body:JSON.stringify({model, max_tokens:200, temperature:1, messages:[{role:'user', content:prompt}]})});
-      d = await res.json().catch(() => ({}));
-      if (res.ok || d?.error?.type !== 'not_found_error') break;
+    const info = {artist:r.artist, title:r.title, year:r.year, genres:r.genres, styles:r.styles, label:r.label, format:r.format, avoid:old};
+    let text = null, why = '';
+    // 1) your Google Sheet script, using the ANTHROPIC_API_KEY kept in its Script properties
+    if (C('url')) {
+      try {
+        const d = await sheetCall({action:'vibes', ...info});
+        if (typeof d.text === 'string') text = d.text; else why = 'old';
+      } catch (e) { why = e.message === 'NO_KEY' ? 'nokey' : e.message; }
     }
-    if (!res.ok) throw new Error(apiError(res.status, d));
+    // 2) backup: an API key saved in this browser's Settings
+    if (text === null && S.settings.key) text = await browserVibes(info);
+    if (text === null) {
+      throw new Error(why === 'old' ? 'Update your Google Sheet script (and deploy a new version) to turn on vibe suggestions.'
+        : why === 'nokey' || !why ? 'Add ANTHROPIC_API_KEY in Apps Script → Project Settings → Script properties to turn on vibe suggestions.'
+        : why);
+    }
+    const d = {content:[{type:'text', text}]};
     const lines = (d.content || []).filter(c => c.type === 'text').map(c => c.text).join('\n').split('\n').map(s => s.replace(/^[\s\-\d.*"“]+|["”]+$/g, '').trim()).filter(Boolean).slice(0, 3);
     if (!lines.length) throw new Error('No ideas came back. Press More vibes to try again.');
     S.vibeCache[r.id] = lines; save();
@@ -879,9 +972,13 @@ if (S.cur && curRec()) select(S.cur, false);
 if (editor() && !C('user')) setTimeout(openSettings, 300);
 flush();
 (async () => {
-  const got = C('url') ? await loadShared() : false;
-  if (!got && C('user') && (!S.records.length || Date.now() - new Date(S.synced || 0) > 12 * 3600e3)) directSync();
-  if (!S.records.length) $('emptyMsg').textContent = editor() ? 'Press Sync Discogs to load your collection.' : 'The collection hasn\u2019t been shared yet.';
+  const got = C('url') ? await loadShared() : 'none';
+  if (got === 'ok') return;
+  if (got !== 'none') shareProblem(got);
+  // only the owner ever asks Discogs directly; friends always go through the sheet
+  if (editor() && C('user') && (!S.records.length || Date.now() - new Date(S.synced || 0) > 12 * 3600e3)) directSync();
+  else if (!C('url') && C('user')) directSync();
+  if (!S.records.length && got === 'none') $('emptyMsg').textContent = editor() ? 'Press Sync Discogs to load your collection.' : 'The collection hasn\u2019t been shared yet.';
 })();
 }
 </script>
